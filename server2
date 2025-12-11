@@ -1,0 +1,133 @@
+import socket
+import os
+from datetime import datetime
+
+# Configuración del servidor para Windows
+host = '0.0.0.0'  # IMPORTANTE: Escuchar en todas las interfaces
+port = 4444
+
+# Ruta para Windows
+save_folder = r"C:\Users\jbart\OneDrive\Escritorio\received_files"
+
+print(f"=== SERVIDOR DE ARCHIVOS EN WINDOWS ===")
+print(f"Guardando archivos en: {save_folder}")
+
+# Crear la carpeta si no existe
+try:
+    if not os.path.exists(save_folder):
+        os.makedirs(save_folder)
+        print(f"✓ Carpeta creada: {save_folder}")
+    else:
+        print(f"✓ Carpeta existe: {save_folder}")
+except Exception as e:
+    print(f"✗ Error creando carpeta: {e}")
+    exit(1)
+
+# Crear socket del servidor
+server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+
+try:
+    server_sock.bind((host, port))
+    server_sock.listen(5)  # Permitir múltiples conexiones pendientes
+    
+    # Obtener y mostrar IP local
+    hostname = socket.gethostname()
+    local_ip = socket.gethostbyname(hostname)
+    
+    print(f"✓ Servidor iniciado exitosamente")
+    print(f"Escuchando en: {host}:{port}")
+    print(f"IP local: {local_ip}")
+    print(f"Desde Kali conectar a: {local_ip}:{port}")
+    print("=" * 50)
+    print("Esperando conexiones desde Kali Linux...")
+    
+    while True:
+        client_socket, client_address = server_sock.accept()
+        print(f"\n✓ NUEVA CONEXIÓN desde: {client_address}")
+        print(f"Tiempo: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        
+        try:
+            while True:
+                # Recibir información del archivo
+                data = client_socket.recv(1024)
+                if not data:
+                    print("Cliente desconectado")
+                    break
+                
+                # Decodificar información del archivo
+                file_info = data.decode('utf-8').strip()
+                
+                if '|' in file_info:
+                    # Nuevo formato: nombre|tamaño
+                    filename, file_size = file_info.split('|', 1)
+                    file_size = int(file_size)
+                    
+                    print(f"📁 Recibiendo: {filename} ({file_size} bytes)")
+                    
+                    # Confirmar que estamos listos
+                    client_socket.send("READY".encode('utf-8'))
+                    
+                    # Recibir archivo con tamaño conocido
+                    filepath = os.path.join(save_folder, filename)
+                    bytes_received = 0
+                    
+                    with open(filepath, 'wb') as file:
+                        while bytes_received < file_size:
+                            remaining = file_size - bytes_received
+                            chunk_size = min(1024, remaining)
+                            chunk = client_socket.recv(chunk_size)
+                            
+                            if not chunk:
+                                break
+                            
+                            file.write(chunk)
+                            bytes_received += len(chunk)
+                            
+                            # Mostrar progreso
+                            progress = (bytes_received / file_size) * 100
+                            print(f"Progreso: {progress:.1f}% ({bytes_received}/{file_size})", end='\r')
+                    
+                    print(f"\n✅ Archivo recibido: {filename} ({bytes_received} bytes)")
+                    
+                    # Verificar integridad
+                    if bytes_received == file_size:
+                        response = f"✅ {filename} recibido correctamente"
+                    else:
+                        response = f"⚠️ Error: {filename} incompleto"
+                    
+                else:
+                    # Formato antiguo: solo nombre de archivo
+                    filename = file_info
+                    print(f"📁 Recibiendo: {filename}")
+                    
+                    filepath = os.path.join(save_folder, os.path.basename(filename))
+                    
+                    with open(filepath, 'wb') as file:
+                        while True:
+                            chunk = client_socket.recv(1024)
+                            if chunk.endswith(b"EOF"):
+                                file.write(chunk[:-3])  # Sin el EOF
+                                break
+                            if not chunk:
+                                break
+                            file.write(chunk)
+                    
+                    response = f"✅ {filename} recibido correctamente"
+                
+                print(f"💾 Guardado en: {filepath}")
+                client_socket.send(response.encode('utf-8'))
+                
+        except Exception as e:
+            print(f"❌ Error procesando cliente: {e}")
+        finally:
+            client_socket.close()
+            print(f"🔌 Cliente {client_address} desconectado")
+
+except KeyboardInterrupt:
+    print("\n🛑 Servidor detenido por el usuario")
+except Exception as e:
+    print(f"❌ Error del servidor: {e}")
+finally:
+    server_sock.close()
+    print("🔒 Servidor cerrado")
